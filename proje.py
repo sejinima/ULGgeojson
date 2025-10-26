@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
+from tkinter import ttk, messagebox, simpledialog, filedialog
 import plotly.graph_objects as go
 import requests
 import json
@@ -8,14 +8,15 @@ import os
 
 class HaritaUygulamasi:
     def __init__(self, root):
-        self.root = root
+        self.root = root #self.root ana pencere olur tkinter window için
         self.root.title("3D Konum Yöneticisi")
         self.root.geometry("1600x1000")
         self.root.configure(bg='#1a1a2e')
         
-        self.mevcut_lat = 39.0
+        self.mevcut_lat = 39.0 #varsayılan konum değerleri
         self.mevcut_lon = 35.0
         self.konum_adi = "Konumunuz"
+        self.geojson_data = None  # GeoJSON verisi için
         
         self.arayuz_olustur()
     
@@ -36,7 +37,7 @@ class HaritaUygulamasi:
         )
         title_label.pack(pady=10)
         
-        # Butonlar frame
+        # Butonlar frame - Tek satır
         btn_frame = tk.Frame(frame_panel, bg='#16213e')
         btn_frame.pack()
         
@@ -54,7 +55,7 @@ class HaritaUygulamasi:
         tk.Button(
             btn_frame, 
             text="🔍 IP'den Konum Bul", 
-            command=self.otomatik_konum,
+            command=self.otomatik_konum, #buton fonksiyonu
             **btn_style
         ).pack(side="left", padx=5)
         
@@ -86,6 +87,20 @@ class HaritaUygulamasi:
             **btn_style
         ).pack(side="left", padx=5)
         
+        tk.Button(
+            btn_frame, 
+            text="📂 GeoJSON Yükle", 
+            command=self.geojson_yukle,
+            font=('Arial', 11, 'bold'),
+            bg='#e94560',
+            fg='white',
+            activebackground='#0f3460',
+            relief='raised',
+            bd=3,
+            padx=10,
+            pady=8
+        ).pack(side="left", padx=5)
+        
         # BILGI PANELI
         info_frame = tk.Frame(self.root, bg='#16213e', height=60)
         info_frame.pack(fill="x", padx=5, pady=5)
@@ -104,19 +119,20 @@ class HaritaUygulamasi:
         console_frame = tk.Frame(self.root, bg='#0f0f0f')
         console_frame.pack(fill="x", padx=5, pady=5)
         
-        self.text_bilgi = tk.Text(
+        self.text_bilgi = tk.Text( #çok satırlı metin gösterme/düzenleme widgetı
             console_frame, 
             height=8, 
             width=100, 
-            wrap="word",
+            wrap="word", #alt satıra geçerken kelime kelime geç
             bg="#0a0a0a",
             fg="#00ff00",
             font=("Courier New", 10),
-            insertbackground='white'
+            insertbackground='white' #imleç rengi
         )
         self.text_bilgi.pack(fill="both", expand=True, padx=2, pady=2)
         
-        ilk_mesaj = """🌍 3D DÜNYA HARİTASI SİSTEMİ v2.0 | Önce "IP'den Konum Bul" sonra "3D Dünya Küresi" butonuna bas!"""
+        ilk_mesaj = """🌍 3D DÜNYA HARİTASI SİSTEMİ v2.0 | Önce "IP'den Konum Bul" sonra "3D Dünya Küresi" butonuna bas!
+📂 GeoJSON dosyalarını yükleyip görselleştirebilirsiniz."""
         
         self.text_bilgi.insert(tk.END, ilk_mesaj)
         self.text_bilgi.config(state="disabled")
@@ -128,6 +144,8 @@ class HaritaUygulamasi:
         # HTML görüntüleyici için tkinterweb veya basit metin
         self.harita_container = tk.Frame(harita_frame, bg='#0a0a0a')
         self.harita_container.pack(fill="both", expand=True, padx=10, pady=10)
+        #fill=both hem yetay hem dikey genişlet
+        #expand=True boş alanda max genişle
         
         self.harita_label = tk.Label(
             self.harita_container,
@@ -147,6 +165,471 @@ class HaritaUygulamasi:
         self.text_bilgi.config(state="disabled")
         self.root.update()
     
+    def geojson_yukle(self):
+        """GeoJSON dosyası yükler ve görselleştirir"""
+        try:
+            # Dosya seçme dialogu
+            dosya_yolu = filedialog.askopenfilename(
+                title="GeoJSON Dosyası Seç",
+                filetypes=[
+                    ("GeoJSON Dosyaları", "*.geojson"),
+                    ("JSON Dosyaları", "*.json"),
+                    ("Tüm Dosyalar", "*.*")
+                ]
+            )
+            
+            if not dosya_yolu:
+                return  # Kullanıcı iptal etti
+            
+            self.log_yaz(f"⏳ GeoJSON dosyası yükleniyor: {os.path.basename(dosya_yolu)}")
+            
+            # GeoJSON dosyasını oku
+            with open(dosya_yolu, 'r', encoding='utf-8') as f:
+                self.geojson_data = json.load(f)
+            
+            # GeoJSON'ı görselleştir
+            self.geojson_goruntule()
+            
+        except json.JSONDecodeError as e:
+            error_msg = f"❌ Geçersiz GeoJSON formatı: {str(e)}"
+            self.log_yaz(error_msg)
+            messagebox.showerror("Hata", error_msg)
+        except Exception as e:
+            error_msg = f"❌ Dosya yüklenirken hata: {str(e)}"
+            self.log_yaz(error_msg)
+            messagebox.showerror("Hata", error_msg)
+    
+    def geojson_goruntule(self):
+        """Yüklenen GeoJSON verisini harita üzerinde gösterir"""
+        if not self.geojson_data:
+            messagebox.showwarning("Uyarı", "Önce bir GeoJSON dosyası yükleyin!")
+            return
+        
+        # Kullanıcıya görselleştirme türünü sor
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Görselleştirme Seçimi")
+        dialog.geometry("500x300")
+        dialog.configure(bg='#1a1a2e')
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        secim_var = tk.StringVar(value="normal")
+        
+        tk.Label(
+            dialog,
+            text="🎨 Harita Görselleştirme Türü Seçin",
+            font=("Arial", 16, "bold"),
+            bg='#1a1a2e',
+            fg='#00ff88'
+        ).pack(pady=20)
+        
+        tk.Radiobutton(
+            dialog,
+            text="📍 Normal Harita (Noktalar, Çizgiler, Poligonlar)",
+            variable=secim_var,
+            value="normal",
+            font=("Arial", 11),
+            bg='#1a1a2e',
+            fg='white',
+            selectcolor='#0f3460'
+        ).pack(anchor='w', padx=40, pady=5)
+        
+        tk.Radiobutton(
+            dialog,
+            text="🔥 Yoğunluk Haritası (Nokta Yoğunluğu - Heatmap)",
+            variable=secim_var,
+            value="heatmap",
+            font=("Arial", 11),
+            bg='#1a1a2e',
+            fg='white',
+            selectcolor='#0f3460'
+        ).pack(anchor='w', padx=40, pady=5)
+        
+        tk.Radiobutton(
+            dialog,
+            text="🌈 Renkli Poligonlar (Özellik Değerine Göre)",
+            variable=secim_var,
+            value="choropleth",
+            font=("Arial", 11),
+            bg='#1a1a2e',
+            fg='white',
+            selectcolor='#0f3460'
+        ).pack(anchor='w', padx=40, pady=5)
+        
+        def devam_et():
+            dialog.destroy()
+            self._geojson_ciz(secim_var.get())
+        
+        tk.Button(
+            dialog,
+            text="✅ Devam Et",
+            command=devam_et,
+            font=("Arial", 12, "bold"),
+            bg='#0f3460',
+            fg='white',
+            padx=20,
+            pady=10
+        ).pack(pady=20)
+        
+        dialog.wait_window()
+    
+    def _geojson_ciz(self, gorsellesme_turu):
+        """GeoJSON'ı seçilen türde çizer"""
+        try:
+            self.log_yaz(f"⏳ GeoJSON haritası oluşturuluyor ({gorsellesme_turu})...")
+            
+            fig = go.Figure()
+            
+            # GeoJSON'daki özellikleri sayıyoruz
+            feature_count = 0
+            if 'features' in self.geojson_data:
+                feature_count = len(self.geojson_data['features'])
+            
+            if gorsellesme_turu == "heatmap":
+                # YOĞUNLUK HARİTASI (HEATMAP)
+                all_points = []
+                
+                for feature in self.geojson_data.get('features', []):
+                    geometry = feature.get('geometry', {})
+                    properties = feature.get('properties', {})
+                    
+                    if geometry.get('type') == 'Point':
+                        coords = geometry.get('coordinates', [])
+                        if len(coords) >= 2:
+                            all_points.append((coords[1], coords[0]))  # (lat, lon)
+                    
+                    elif geometry.get('type') == 'MultiPoint':
+                        for point in geometry.get('coordinates', []):
+                            if len(point) >= 2:
+                                all_points.append((point[1], point[0]))
+                    
+                    # Polygon ve MultiPolygon için merkez noktası veya sınır noktaları ekle
+                    elif geometry.get('type') in ['Polygon', 'MultiPolygon']:
+                        coords = geometry.get('coordinates', [])
+                        if geometry.get('type') == 'Polygon':
+                            coords = [coords]
+                        
+                        # Nüfus/yoğunluk bilgisi varsa kullan
+                        weight = 1
+                        for key in ['pop_est', 'population', 'density', 'count', 'nüfus', 'yoğunluk']:
+                            if key in properties and properties[key]:
+                                try:
+                                    weight = max(1, int(float(properties[key]) / 1000000))  # Milyon başına nokta
+                                    break
+                                except:
+                                    pass
+                        
+                        # Her polygon için noktalar oluştur
+                        for polygon in coords:
+                            for ring in polygon:
+                                # Polygon üzerinde eşit aralıklı noktalar
+                                step = max(1, len(ring) // 20)  # Her 20 noktada bir al
+                                for i in range(0, len(ring), step):
+                                    point = ring[i]
+                                    if len(point) >= 2:
+                                        # Nüfusa göre birden fazla nokta ekle
+                                        for _ in range(weight):
+                                            all_points.append((point[1], point[0]))  # (lat, lon)
+                
+                if all_points:
+                    lats, lons = zip(*all_points)
+                    
+                    # Yoğunluk haritası oluştur
+                    fig.add_trace(go.Densitymapbox(
+                        lat=lats,
+                        lon=lons,
+                        radius=20,
+                        colorscale=[
+                            [0, 'rgba(0,0,255,0)'],      # Mavi - az yoğun
+                            [0.3, 'rgba(0,255,0,0.5)'],   # Yeşil
+                            [0.5, 'rgba(255,255,0,0.7)'], # Sarı
+                            [0.7, 'rgba(255,165,0,0.9)'], # Turuncu
+                            [1, 'rgba(255,0,0,1)']        # Kırmızı - çok yoğun
+                        ],
+                        showscale=True,
+                        colorbar=dict(title="Yoğunluk")
+                    ))
+                    
+                    # Mapbox stil
+                    fig.update_layout(
+                        mapbox_style="open-street-map",
+                        mapbox=dict(
+                            center=dict(lat=sum(lats)/len(lats), lon=sum(lons)/len(lons)),
+                            zoom=5
+                        )
+                    )
+                    
+                    self.log_yaz(f"✅ Yoğunluk haritası oluşturuldu! ({len(all_points)} nokta)")
+                else:
+                    messagebox.showwarning("Uyarı", "GeoJSON'da görselleştirilebilir veri bulunamadı!")
+                    return
+            
+            elif gorsellesme_turu == "choropleth":
+                # RENKLİ POLIGONLAR (Özellik değerine göre)
+                import numpy as np
+                
+                # Önce tüm nüfus değerlerini topla
+                all_populations = []
+                valid_features = []
+                
+                for feature in self.geojson_data.get('features', []):
+                    properties = feature.get('properties', {})
+                    
+                    # GÜÇLÜ FİLTRELEME
+                    # 1. featurecla kontrolü
+                    feature_type = str(properties.get('featurecla', '')).lower()
+                    if any(x in feature_type for x in ['ocean', 'sea', 'water', 'lake', 'marine', 'bathymetry']):
+                        continue
+                    
+                    # 2. type kontrolü
+                    type_field = str(properties.get('type', '')).lower()
+                    if 'country' not in type_field and 'sovereign' not in type_field:
+                        if type_field and 'dependency' not in type_field and 'territory' not in type_field:
+                            continue
+                    
+                    # 3. Ülke adı kontrolü
+                    name = properties.get('name', properties.get('admin', ''))
+                    if not name or str(name).lower() in ['', 'unknown', 'null', 'none']:
+                        continue
+                    
+                    # 4. Nüfus kontrolü
+                    value = None
+                    for key in ['pop_est', 'population', 'density', 'count', 'value', 'nüfus', 'yoğunluk', 'gdp_md']:
+                        if key in properties and properties[key]:
+                            try:
+                                value = float(properties[key])
+                                if value > 0:
+                                    break
+                            except:
+                                pass
+                    
+                    if value is None or value <= 0:
+                        continue
+                    
+                    all_populations.append(value)
+                    valid_features.append(feature)
+                
+                self.log_yaz(f"📊 Filtreleme: Toplam {len(self.geojson_data.get('features', []))} öğeden {len(valid_features)} ülke seçildi")
+                
+                if not valid_features:
+                    messagebox.showwarning("Uyarı", "Görselleştirilebilir ülke verisi bulunamadı!")
+                    return
+                
+                # Nüfus aralıklarını percentile'lere göre hesapla
+                if all_populations:
+                    all_populations.sort()
+                    # Gerçek dünya nüfus dağılımı için eşikler
+                    threshold_20 = np.percentile(all_populations, 20)
+                    threshold_40 = np.percentile(all_populations, 40)
+                    threshold_60 = np.percentile(all_populations, 60)
+                    threshold_80 = np.percentile(all_populations, 80)
+                    
+                    self.log_yaz(f"📊 Nüfus eşikleri:")
+                    self.log_yaz(f"   🔵 Mavi: < {threshold_20/1e6:.1f}M")
+                    self.log_yaz(f"   🟢 Yeşil: {threshold_20/1e6:.1f}M - {threshold_40/1e6:.1f}M")
+                    self.log_yaz(f"   🟡 Sarı: {threshold_40/1e6:.1f}M - {threshold_60/1e6:.1f}M")
+                    self.log_yaz(f"   🟠 Turuncu: {threshold_60/1e6:.1f}M - {threshold_80/1e6:.1f}M")
+                    self.log_yaz(f"   🔴 Kırmızı: > {threshold_80/1e6:.1f}M")
+                else:
+                    threshold_20 = 5_000_000
+                    threshold_40 = 20_000_000
+                    threshold_60 = 50_000_000
+                    threshold_80 = 100_000_000
+                
+                country_count = 0
+                
+                for feature in valid_features:
+                    geometry = feature.get('geometry', {})
+                    properties = feature.get('properties', {})
+                    
+                    if geometry.get('type') not in ['Polygon', 'MultiPolygon']:
+                        continue
+                    
+                    coords = geometry.get('coordinates', [])
+                    if geometry.get('type') == 'Polygon':
+                        coords = [coords]
+                    
+                    # Nüfus değerini al
+                    value = None
+                    value_name = "Nüfus"
+                    for key in ['pop_est', 'population', 'density', 'count', 'value', 'nüfus', 'yoğunluk', 'gdp_md']:
+                        if key in properties and properties[key]:
+                            try:
+                                value = float(properties[key])
+                                if key == 'pop_est':
+                                    value_name = 'Nüfus'
+                                elif key == 'gdp_md':
+                                    value_name = 'GSYİH'
+                                break
+                            except:
+                                pass
+                    
+                    if value is None or value <= 0:
+                        continue
+                    
+                    name = properties.get('name', properties.get('admin', 'Bilinmeyen'))
+                    
+                    # Renk hesapla
+                    if value < threshold_20:
+                        color = 'rgba(100,150,255,0.8)'
+                    elif value < threshold_40:
+                        color = 'rgba(50,255,150,0.8)'
+                    elif value < threshold_60:
+                        color = 'rgba(255,230,50,0.8)'
+                    elif value < threshold_80:
+                        color = 'rgba(255,150,50,0.85)'
+                    else:
+                        color = 'rgba(255,50,50,0.9)'
+                    
+                    # Değer formatı
+                    if value > 1_000_000:
+                        display_value = f"{value/1_000_000:.1f}M"
+                    elif value > 1000:
+                        display_value = f"{value/1000:.1f}K"
+                    else:
+                        display_value = f"{value:.0f}"
+                    
+                    # Tüm polygon'ları birleştir
+                    all_lons = []
+                    all_lats = []
+                    
+                    for polygon in coords:
+                        for ring in polygon:
+                            ring_lons = [c[0] for c in ring] + [ring[0][0]] + [None]
+                            ring_lats = [c[1] for c in ring] + [ring[0][1]] + [None]
+                            all_lons.extend(ring_lons)
+                            all_lats.extend(ring_lats)
+                    
+                    fig.add_trace(go.Scattergeo(
+                        lon=all_lons,
+                        lat=all_lats,
+                        mode='lines',
+                        line=dict(width=0.5, color='rgba(80,80,80,0.4)'),
+                        fill='toself',
+                        fillcolor=color,
+                        name=name,
+                        text=f"<b>{name}</b><br>{value_name}: {display_value}",
+                        hoverinfo='text',
+                        showlegend=False
+                    ))
+                    
+                    country_count += 1
+                
+                self.log_yaz(f"✅ Renkli poligon haritası oluşturuldu! ({country_count} ülke)")
+            
+            else:
+                # NORMAL HARİTA
+                if 'type' in self.geojson_data and self.geojson_data['type'] == 'FeatureCollection':
+                    for feature in self.geojson_data.get('features', []):
+                        geometry = feature.get('geometry', {})
+                        properties = feature.get('properties', {})
+                        
+                        if geometry.get('type') == 'Point':
+                            coords = geometry.get('coordinates', [])
+                            if len(coords) >= 2:
+                                lon, lat = coords[0], coords[1]
+                                name = properties.get('name', 'Nokta')
+                                
+                                fig.add_trace(go.Scattergeo(
+                                    lon=[lon],
+                                    lat=[lat],
+                                    text=[name],
+                                    mode='markers+text',
+                                    marker=dict(size=10, color='red'),
+                                    textposition='top center',
+                                    name=name
+                                ))
+                        
+                        elif geometry.get('type') in ['LineString', 'MultiLineString']:
+                            coords = geometry.get('coordinates', [])
+                            if geometry.get('type') == 'LineString':
+                                coords = [coords]
+                            
+                            for line in coords:
+                                lons = [c[0] for c in line]
+                                lats = [c[1] for c in line]
+                                name = properties.get('name', 'Çizgi')
+                                
+                                fig.add_trace(go.Scattergeo(
+                                    lon=lons,
+                                    lat=lats,
+                                    mode='lines',
+                                    line=dict(width=2, color='blue'),
+                                    name=name
+                                ))
+                        
+                        elif geometry.get('type') in ['Polygon', 'MultiPolygon']:
+                            coords = geometry.get('coordinates', [])
+                            if geometry.get('type') == 'Polygon':
+                                coords = [coords]
+                            
+                            for polygon in coords:
+                                for ring in polygon:
+                                    lons = [c[0] for c in ring] + [ring[0][0]]
+                                    lats = [c[1] for c in ring] + [ring[0][1]]
+                                    name = properties.get('name', properties.get('admin', 'Alan'))
+                                    
+                                    fig.add_trace(go.Scattergeo(
+                                        lon=lons,
+                                        lat=lats,
+                                        mode='lines',
+                                        line=dict(width=2, color='green'),
+                                        fill='toself',
+                                        fillcolor='rgba(0,255,0,0.2)',
+                                        name=name
+                                    ))
+            
+            # Harita görünümü ayarları
+            if gorsellesme_turu != "heatmap":
+                fig.update_geos(
+                    projection_type="natural earth",
+                    showcountries=True,
+                    countrycolor="rgba(200,200,200,0.3)",
+                    showocean=True,
+                    oceancolor="rgba(200,230,255,0.3)",  # Açık mavi okyanus
+                    showland=True,
+                    landcolor="rgba(240,240,240,0.2)",   # Çok açık gri arkaplan
+                    showlakes=True,
+                    lakecolor="rgba(200,230,255,0.2)",
+                    coastlinecolor="rgba(150,150,150,0.4)",
+                    bgcolor='rgba(255,255,255,1)'  # Beyaz arkaplan
+                )
+            
+            # Layout ayarları
+            baslik = {
+                "normal": "📂 GeoJSON Haritası",
+                "heatmap": "🔥 Yoğunluk Haritası",
+                "choropleth": "🌈 Renkli Poligon Haritası"
+            }
+            
+            fig.update_layout(
+                title=dict(
+                    text=f'{baslik[gorsellesme_turu]} ({feature_count} özellik)',
+                    font=dict(size=24, color='#333333')
+                ),
+                paper_bgcolor='#ffffff',  # Beyaz arkaplan
+                plot_bgcolor='#ffffff',
+                height=700,
+                margin=dict(l=0, r=0, t=50, b=0),
+                showlegend=True
+            )
+            
+            # HTML dosyası oluştur
+            html_file = tempfile.NamedTemporaryFile(delete=False, suffix='.html', mode='w', encoding='utf-8').name
+            fig.write_html(html_file)
+            
+            self.log_yaz(f"✅ GeoJSON haritası oluşturuldu! ({feature_count} özellik)")
+            
+            # GUI içinde göster
+            self.harita_goster(html_file)
+            
+        except Exception as e:
+            import traceback
+            error_msg = f"❌ GeoJSON görselleştirme hatası: {str(e)}"
+            self.log_yaz(error_msg)
+            self.log_yaz(f"Detay: {traceback.format_exc()}")
+            messagebox.showerror("Hata", error_msg)
+    
     def otomatik_konum(self):
         """IP adresinden konumu bulur"""
         try:
@@ -154,7 +637,7 @@ class HaritaUygulamasi:
             self.text_bilgi.delete(1.0, tk.END)
             self.log_yaz("⏳ IP adresinizden konum tespit ediliyor...")
             
-            # ipapi.co servisi
+            # ipapi servisi
             response = requests.get("http://ipapi.co/json/", timeout=5)
             
             if response.status_code == 200:
@@ -219,7 +702,8 @@ class HaritaUygulamasi:
             maxvalue=180
         )
         if dialog_lon is None:
-            return
+            return #iptal butonu aksiyonu
+        
         
         dialog_ad = simpledialog.askstring(
             "Konum Girişi", 
